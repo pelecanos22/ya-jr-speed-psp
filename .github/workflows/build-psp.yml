@@ -3,7 +3,7 @@ name: Build PSP (EBOOT.PBP)
 on:
   push:
     branches: [main, master]
-    paths: ['main.c', 'net.c', 'net.h', 'tracks.h', 'assets.S', 'assets_cars.bin', 'font_atlas.bin', 'font_glyphs.h', 'Makefile', 'ICON0.PNG', '.github/workflows/build-psp.yml']
+    paths: ['main.c', 'net.c', 'net.h', 'tracks.h', 'assets.S', 'assets_cars.bin', 'font_s.bin', 'font_m.bin', 'font_l.bin', 'font_glyphs.h', 'Makefile', 'ICON0.PNG', '.github/workflows/build-psp.yml']
   workflow_dispatch:
 
 permissions:
