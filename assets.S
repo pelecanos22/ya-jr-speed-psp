@@ -6,9 +6,15 @@ assets_cars:
     .global assets_cars_end
 assets_cars_end:
     .balign 16
-
-    .section .rodata
+    .global font_s
+font_s:
+    .incbin "font_s.bin"
     .balign 16
-    .global font_atlas
-font_atlas:
-    .incbin "font_atlas.bin"
+    .global font_m
+font_m:
+    .incbin "font_m.bin"
+    .balign 16
+    .global font_l
+font_l:
+    .incbin "font_l.bin"
+    .balign 16

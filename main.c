@@ -126,55 +126,67 @@ static void panel(float x, float y, float w, float h) {
     rect(x, y, w, 2, RGB(230, 32, 50));
     frame(x, y, w, h, RGBA(52, 64, 88, 220));
 }
-/* ---------------- texto: atlas Inter Bold (mesma fonte do menu do jogo) ---------------- */
+/* ---------------- texto: atlas Inter Bold em 3 tamanhos (S/M/L) ---------------- */
 #include "font_glyphs.h"
-extern const unsigned char font_atlas[];
+extern const unsigned char font_s[], font_m[], font_l[];
 #define AL 0
 #define AC 1
 #define AR 2
+typedef struct { const Glyph *g; int n; float size; const unsigned char *tex; int w, h; } Font;
+static const Font FONTS[3] = {
+    { GLY_S, NGLY_S, FS_S, font_s, 256, 128 },
+    { GLY_M, NGLY_M, FS_M, font_m, 512, 128 },
+    { GLY_L, NGLY_L, FS_L, font_l, 512, 512 },
+};
+static const Font *fnt_for(float px) { return px < 10.8f ? &FONTS[0] : px < 26.f ? &FONTS[1] : &FONTS[2]; }
 static float g_ls = 0;   /* espacamento extra entre letras (px) */
-typedef struct { float u, v; unsigned c; float x, y, z; } TV;
-static const Glyph *gfind(unsigned cp) {
-    int lo = 0, hi = NGLY - 1;
-    while (lo <= hi) { int m = (lo + hi) / 2; if (GLY[m].cp == cp) return &GLY[m]; if (GLY[m].cp < cp) lo = m + 1; else hi = m - 1; }
+/* modo 2D (through): UV em TEXELS inteiros de 16 bits (formato usado pelo exemplo oficial blit do pspsdk) */
+typedef struct { unsigned short u, v; unsigned c; float x, y, z; } TV;
+static const Glyph *gfind(const Font *f, unsigned cp) {
+    int lo = 0, hi = f->n - 1;
+    while (lo <= hi) { int m = (lo + hi) / 2; if (f->g[m].cp == cp) return &f->g[m]; if (f->g[m].cp < cp) lo = m + 1; else hi = m - 1; }
+    if (cp != '?') return gfind(f, '?');
     return 0;
 }
 static unsigned u8next(const unsigned char **p) {
     unsigned c = *(*p)++;
     if (c < 0x80) return c;
-    if ((c & 0xE0) == 0xC0) { unsigned d = *(*p)++; return ((c & 31) << 6) | (d & 63); }
-    if ((c & 0xF0) == 0xE0) { unsigned d = *(*p)++, e = *(*p)++; return ((c & 15) << 12) | ((d & 63) << 6) | (e & 63); }
-    *p += 3; return '?';
+    if ((c & 0xE0) == 0xC0) { unsigned d = *(*p) ? *(*p)++ : 0; return ((c & 31) << 6) | (d & 63); }
+    if ((c & 0xF0) == 0xE0) { unsigned d = *(*p) ? *(*p)++ : 0, e = (d && *(*p)) ? *(*p)++ : 0; return ((c & 15) << 12) | ((d & 63) << 6) | (e & 63); }
+    for (int i = 0; i < 3 && **p; i++) (*p)++;
+    return '?';
 }
 static float tw(const char *s, float px) {
-    float sc = px / FA_SIZE, w = 0; const unsigned char *p = (const unsigned char *)s; int n = 0;
-    while (*p) { const Glyph *g = gfind(u8next(&p)); if (g) { w += g->adv * sc + g_ls; n++; } }
+    const Font *f = fnt_for(px); float sc = px / f->size, w = 0; const unsigned char *p = (const unsigned char *)s; int n = 0;
+    while (*p) { const Glyph *g = gfind(f, u8next(&p)); if (g) { w += g->adv * sc + g_ls; n++; } }
     return w - (n ? g_ls : 0);
 }
-static void txt_pass(float x, float y, float px, unsigned col, int it, const char *s) {
-    float sc = px / FA_SIZE; int n = strlen(s); if (!n) return;
+static void txt_pass(const Font *f, float x, float y, float px, unsigned col, int it, const char *s) {
+    float sc = px / f->size; int n = strlen(s); if (!n) return;
     TV *v = (TV *)sceGuGetMemory(6 * n * sizeof(TV)); int k = 0; const unsigned char *p = (const unsigned char *)s;
     while (*p) {
-        const Glyph *g = gfind(u8next(&p)); if (!g) continue;
+        const Glyph *g = gfind(f, u8next(&p)); if (!g) continue;
         if (g->w > 1) {
             float x0 = x + g->xo * sc, y0 = y + g->yo * sc, x1 = x0 + g->w * sc, y1 = y0 + g->h * sc;
-            float u0 = g->x / 512.f, v0 = g->y / 512.f, u1 = (g->x + g->w) / 512.f, v1 = (g->y + g->h) / 512.f;
+            unsigned short u0 = g->x, v0 = g->y, u1 = g->x + g->w, v1 = g->y + g->h;
             float st = it ? (y - y0) * .2f : 0, sb = it ? (y - y1) * .2f : 0;
             TV a = { u0, v0, col, x0 + st, y0, 0 }, b = { u1, v0, col, x1 + st, y0, 0 }, c = { u1, v1, col, x1 + sb, y1, 0 }, d = { u0, v1, col, x0 + sb, y1, 0 };
             v[k++] = a; v[k++] = b; v[k++] = c; v[k++] = a; v[k++] = c; v[k++] = d;
         }
         x += g->adv * sc + g_ls;
     }
-    if (k) sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, 0, v);
+    if (k) sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, 0, v);
 }
 /* flags: 1 = italico, 2 = sem sombra */
 static void T(float x, float y, float px, unsigned col, int align, int fl, const char *s) {
+    const Font *f = fnt_for(px);
     float w = tw(s, px); if (align == AC) x -= w / 2; else if (align == AR) x -= w;
     sceGuEnable(GU_TEXTURE_2D); sceGuEnable(GU_BLEND); sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuTexMode(GU_PSM_4444, 0, 0, 0); sceGuTexImage(0, 512, 512, 512, font_atlas);
+    sceGuTexMode(GU_PSM_4444, 0, 0, 0); sceGuTexImage(0, f->w, f->h, f->w, f->tex);
+    sceGuTexScale(1.0f, 1.0f); sceGuTexOffset(0.0f, 0.0f);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA); sceGuTexFilter(GU_LINEAR, GU_LINEAR); sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    if (!(fl & 2) && px >= 9) { unsigned a = (col >> 24) * 150 / 255; txt_pass(x + 1, y + 1, px, (a << 24), fl & 1, s); }
-    txt_pass(x, y, px, col, fl & 1, s);
+    if (!(fl & 2) && px >= 9) { unsigned a = (col >> 24) * 150 / 255; txt_pass(f, x + 1, y + 1, px, (a << 24), fl & 1, s); }
+    txt_pass(f, x, y, px, col, fl & 1, s);
     sceGuDisable(GU_TEXTURE_2D);
 }
 static void txt(float x, float y, float sz, unsigned col, int align, const char *s) { T(x, y, sz * 14.f, col, align, 0, s); }
@@ -1167,6 +1179,52 @@ static int pressed(unsigned b) { return (pad.Buttons & b) && !(oldpad.Buttons & 
 
 static void present(void) { sceDisplayWaitVblankStart(); sceGuSwapBuffers(); }
 
+/* ============================ tela de carregamento ============================ */
+static const char *TIPS[6] = {
+    "Use o NITRO (O) nas retas longas para ganhar posições.",
+    "Compre peças na GARAGEM para deixar seu carro mais rápido.",
+    "QUADRADO freia e dá ré. Alivie o acelerador nas curvas fechadas.",
+    "TRIÂNGULO recoloca o carro na pista durante a corrida.",
+    "Na garagem, L e R trocam o piloto: cada um tem um bônus diferente.",
+    "SELECT alterna entre a câmera de 1ª e de 3ª pessoa.",
+};
+static float ld_shown, ld_t; static int ld_tip;
+static void draw_loading(float pct, const char *msg, const char *sub, int tip, float t) {
+    sceGuClearColor(RGB(8, 10, 16)); sceGuClearDepth(0); sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
+    mode2d(); grad(0, 0, SW, SH, RGB(10, 14, 28), RGB(30, 10, 22));
+    /* linhas de velocidade */
+    for (int i = 0; i < 14; i++) {
+        float sp = 150 + (i * 37 % 110), len = 60 + (i * 29 % 90), x = fmodf(t * sp + i * 61, SW + 260) - 260;
+        rect(x, 14 + i * 18.f, len, 2, RGBA(230, 32, 50, 36 + (i * 13) % 70));
+    }
+    grad(0, 0, SW, 52, RGBA(0, 0, 0, 170), RGBA(0, 0, 0, 0)); grad(0, SH - 70, SW, 70, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 190));
+    /* marca */
+    rect(SW / 2 - 36, 52, 56, 4, RED); rect(SW / 2 + 22, 52, 10, 4, RGB(255, 255, 255));
+    T(SW / 2, 96, 28, RGB(255, 255, 255), AC, 1, "YA JR SPEED GAROTOS 2");
+    g_ls = 2; T(SW / 2, 114, 8, RGB(170, 176, 190), AC, 2, "UNDERGROUND RACING"); g_ls = 0;
+    /* titulo animado */
+    int dots = (int)(t * 3) % 4; char head[32]; snprintf(head, sizeof head, "CARREGANDO%.*s", dots, "...");
+    T(60, 158, 12, RGB(255, 255, 255), AL, 1, head);
+    Tf(SW - 60, 158, 12, RED, AR, 1, "%d%%", (int)(clampf(pct, 0, 1) * 100 + .5f));
+    /* barra */
+    rect(60, 164, SW - 120, 12, RGBA(255, 255, 255, 40)); frame(60, 164, SW - 120, 12, RGBA(110, 120, 145, 200));
+    if (pct > 0) gradh(61, 165, (SW - 122) * clampf(pct, 0, 1), 10, RGB(255, 38, 56), RGB(255, 150, 60));
+    { float sx = 61 + (SW - 122) * clampf(pct, 0, 1); rect(sx - 3, 165, 3, 10, RGBA(255, 255, 255, 190)); }
+    T(60, 194, 9, RGB(225, 230, 240), AL, 2, msg);
+    if (sub && sub[0]) T(SW - 60, 194, 9, RGB(150, 156, 172), AR, 2, sub);
+    T(SW / 2, SH - 24, 8.5f, RGB(190, 198, 214), AC, 2, TIPS[tip % 6]);
+}
+static void ld_begin(void) { ld_shown = 0; ld_tip = (ld_tip + 1) % 6; }
+/* avanca a barra ate "target" desenhando quadros (a barra sobe de forma suave) */
+static void ld_to(float target, const char *msg, const char *sub) {
+    u64 last, now; sceRtcGetCurrentTick(&last); u32 res = sceRtcGetTickResolution();
+    do {
+        sceRtcGetCurrentTick(&now); float dt = (float)(now - last) / res; last = now; if (dt > .05f) dt = .05f;
+        ld_t += dt; if (ld_shown < target) { ld_shown += dt * .9f; if (ld_shown > target) ld_shown = target; }
+        sceGuStart(GU_DIRECT, dlist); draw_loading(ld_shown, msg, sub, ld_tip, ld_t); sceGuFinish(); sceGuSync(0, 0); present();
+    } while (ld_shown < target);
+}
+
 static void progress_cb(const char *m, float p) {
     snprintf(updText, sizeof updText, "%s", m); updPct = p;
     sceGuStart(GU_DIRECT, dlist); draw_update(); sceGuFinish(); sceGuSync(0, 0); present();
@@ -1210,7 +1268,10 @@ int main(int argc, char *argv[]) {
     { char *sl = strrchr(gdir, '/'); if (sl) sl[1] = 0; else strcpy(gdir, "ms0:/PSP/GAME/YAJR/"); }
     sceCtrlSetSamplingCycle(0); sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     gu_setup(); sceKernelDcacheWritebackAll();
-    assets_init(); save_load(); track_load(0);
+    ld_begin(); ld_to(.12, "Iniciando gráficos", "");
+    assets_init(); ld_to(.55, "Carregando modelos 3D dos carros", "");
+    save_load(); ld_to(.78, "Lendo seu progresso salvo", "");
+    track_load(0); ld_to(1.0f, "Tudo pronto!", "");
     if (strncmp(GH_REPO, "USUARIO", 7) == 0) sv.autoupd = 0; /* build local sem repositorio: sem auto-update */
     u64 last; sceRtcGetCurrentTick(&last); u32 res = sceRtcGetTickResolution();
     float t = 0; int bootCheck = sv.autoupd; garCarSel = sv.sel; state = ST_TITLE;
@@ -1276,7 +1337,15 @@ int main(int argc, char *argv[]) {
             if (pressed(PSP_CTRL_LTRIGGER)) trkSel = (trkSel + 4) % 7;
             if (pressed(PSP_CTRL_RTRIGGER)) trkSel = (trkSel + 3) % 7;
             if (pressed(PSP_CTRL_CIRCLE)) { state = ST_MENU; save_write(); }
-            if (pressed(PSP_CTRL_CROSS)) { curTrack = trkSel; save_write(); race_init(); state = ST_RACE; camfp = sv.camfp; }
+            if (pressed(PSP_CTRL_CROSS)) {
+                curTrack = trkSel; save_write(); ld_begin();
+                ld_to(.25f, "Gerando a rodovia", TRI[curTrack].name);
+                race_init();
+                ld_to(.6f, "Posicionando os carros no grid", TRI[curTrack].name);
+                ld_to(.85f, "Ajustando câmera e iluminação", TRI[curTrack].name);
+                ld_to(1.0f, "Valendo!", TRI[curTrack].name);
+                state = ST_RACE; camfp = sv.camfp; oldpad = pad; break;
+            }
             sceGuStart(GU_DIRECT, dlist); draw_setup(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
         case ST_ABOUT:
             if (pressed(PSP_CTRL_UP)) setRow = (setRow + 2) % 3;

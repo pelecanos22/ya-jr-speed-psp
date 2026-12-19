@@ -27,4 +27,14 @@ Para regenerar: `tools/convert_assets.py` (lê os modelos do index.html).
 
 ## Menus
 Menu principal, preparação (pista/piloto/dificuldade), configurações e a vinheta "Mago Company" seguem o layout do jogo original.
-Fonte: Inter Bold convertida em atlas (`font_atlas.bin`, gerado por `tools/gen_font.py`).
+Fonte: Inter Bold convertida em 3 atlas (`font_s.bin`, `font_m.bin`, `font_l.bin`, gerados por `tools/gen_font.py`).
+
+## Texto (fonte)
+O texto usa a fonte Inter Bold em 3 atlas (12, 22 e 44 px), escolhidos pelo tamanho do texto, para ficar nítido mesmo bem pequeno.
+Regenerar: `python3 tools/gen_font.py` (gera `font_s.bin`, `font_m.bin`, `font_l.bin` e `font_glyphs.h`).
+
+## Rodas dos carros
+As rodas originais vinham quebradas da simplificação de malha. `python3 tools/fix_wheels.py` troca todas por rodas procedurais limpas dentro de `assets_cars.bin` (pode rodar mais de uma vez).
+
+## Tela de carregamento
+Aparece ao abrir o jogo e ao iniciar uma corrida, com barra de progresso, etapa atual e dicas.
