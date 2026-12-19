@@ -24,3 +24,7 @@ X acelera · □ freia/ré · O nitro · analógico/direcional dirige · SELECT 
 `assets_cars.bin` contém os modelos reais do jogo (GT-R, R8, Mercedes 560, Supra, Ferrari F12, Jeep, Ninja H2 + piloto)
 reduzidos para PSP (LOD 0 ~5-6 mil tris, LOD 1 ~2 mil) e embutidos no EBOOT via `assets.S`.
 Para regenerar: `tools/convert_assets.py` (lê os modelos do index.html).
+
+## Menus
+Menu principal, preparação (pista/piloto/dificuldade), configurações e a vinheta "Mago Company" seguem o layout do jogo original.
+Fonte: Inter Bold convertida em atlas (`font_atlas.bin`, gerado por `tools/gen_font.py`).

@@ -10,7 +10,7 @@ CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
 LIBDIR =
-LIBS = -lintrafont -lpspgum_vfpu -lpspvfpu -lpspgu -lpsprtc -lpsppower -lpspdisplay -lpspge \
+LIBS = -lpspgum_vfpu -lpspvfpu -lpspgu -lpsprtc -lpsppower -lpspdisplay -lpspge \
        -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz \
        -lpspnet_apctl -lpspnet_resolver -lpspnet -lpspnet_inet -lpsputility -lpspwlan -lm
 LDFLAGS =

@@ -10,7 +10,6 @@
 #include <pspgum.h>
 #include <psprtc.h>
 #include <psppower.h>
-#include <intraFont.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -41,7 +40,6 @@ PSP_HEAP_SIZE_KB(-2048);
 static unsigned int __attribute__((aligned(16))) dlist[524288];
 typedef struct { unsigned int c; float x, y, z; } V;
 typedef struct { float x, y, z; } F3;
-static intraFont *ft;
 
 static inline unsigned RGB(int r, int g, int b) { return 0xFF000000u | (b << 16) | (g << 8) | r; }
 static inline unsigned RGBA(int r, int g, int b, int a) { return (a << 24) | (b << 16) | (g << 8) | r; }
@@ -124,20 +122,91 @@ static void frame(float x, float y, float w, float h, unsigned c) {
     rect(x, y, w, 1, c); rect(x, y + h - 1, w, 1, c); rect(x, y, 1, h, c); rect(x + w - 1, y, 1, h, c);
 }
 static void panel(float x, float y, float w, float h) {
-    rect(x, y, w, h, RGBA(10, 14, 24, 205));
-    rect(x, y, w, 2, RGB(255, 38, 56));
-    frame(x, y, w, h, RGBA(90, 105, 130, 200));
+    rect(x, y, w, h, RGBA(13, 20, 34, 228));
+    rect(x, y, w, 2, RGB(230, 32, 50));
+    frame(x, y, w, h, RGBA(52, 64, 88, 220));
 }
-static void txt(float x, float y, float sz, unsigned col, int align, const char *s) {
-    intraFontSetStyle(ft, sz, col, RGBA(0, 0, 0, 190), 0.f, align | INTRAFONT_WIDTH_VAR | INTRAFONT_STRING_UTF8);
-    intraFontPrint(ft, x, y, s);
+/* ---------------- texto: atlas Inter Bold (mesma fonte do menu do jogo) ---------------- */
+#include "font_glyphs.h"
+extern const unsigned char font_atlas[];
+#define AL 0
+#define AC 1
+#define AR 2
+static float g_ls = 0;   /* espacamento extra entre letras (px) */
+typedef struct { float u, v; unsigned c; float x, y, z; } TV;
+static const Glyph *gfind(unsigned cp) {
+    int lo = 0, hi = NGLY - 1;
+    while (lo <= hi) { int m = (lo + hi) / 2; if (GLY[m].cp == cp) return &GLY[m]; if (GLY[m].cp < cp) lo = m + 1; else hi = m - 1; }
+    return 0;
 }
+static unsigned u8next(const unsigned char **p) {
+    unsigned c = *(*p)++;
+    if (c < 0x80) return c;
+    if ((c & 0xE0) == 0xC0) { unsigned d = *(*p)++; return ((c & 31) << 6) | (d & 63); }
+    if ((c & 0xF0) == 0xE0) { unsigned d = *(*p)++, e = *(*p)++; return ((c & 15) << 12) | ((d & 63) << 6) | (e & 63); }
+    *p += 3; return '?';
+}
+static float tw(const char *s, float px) {
+    float sc = px / FA_SIZE, w = 0; const unsigned char *p = (const unsigned char *)s; int n = 0;
+    while (*p) { const Glyph *g = gfind(u8next(&p)); if (g) { w += g->adv * sc + g_ls; n++; } }
+    return w - (n ? g_ls : 0);
+}
+static void txt_pass(float x, float y, float px, unsigned col, int it, const char *s) {
+    float sc = px / FA_SIZE; int n = strlen(s); if (!n) return;
+    TV *v = (TV *)sceGuGetMemory(6 * n * sizeof(TV)); int k = 0; const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        const Glyph *g = gfind(u8next(&p)); if (!g) continue;
+        if (g->w > 1) {
+            float x0 = x + g->xo * sc, y0 = y + g->yo * sc, x1 = x0 + g->w * sc, y1 = y0 + g->h * sc;
+            float u0 = g->x / 512.f, v0 = g->y / 512.f, u1 = (g->x + g->w) / 512.f, v1 = (g->y + g->h) / 512.f;
+            float st = it ? (y - y0) * .2f : 0, sb = it ? (y - y1) * .2f : 0;
+            TV a = { u0, v0, col, x0 + st, y0, 0 }, b = { u1, v0, col, x1 + st, y0, 0 }, c = { u1, v1, col, x1 + sb, y1, 0 }, d = { u0, v1, col, x0 + sb, y1, 0 };
+            v[k++] = a; v[k++] = b; v[k++] = c; v[k++] = a; v[k++] = c; v[k++] = d;
+        }
+        x += g->adv * sc + g_ls;
+    }
+    if (k) sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, 0, v);
+}
+/* flags: 1 = italico, 2 = sem sombra */
+static void T(float x, float y, float px, unsigned col, int align, int fl, const char *s) {
+    float w = tw(s, px); if (align == AC) x -= w / 2; else if (align == AR) x -= w;
+    sceGuEnable(GU_TEXTURE_2D); sceGuEnable(GU_BLEND); sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuTexMode(GU_PSM_4444, 0, 0, 0); sceGuTexImage(0, 512, 512, 512, font_atlas);
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA); sceGuTexFilter(GU_LINEAR, GU_LINEAR); sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    if (!(fl & 2) && px >= 9) { unsigned a = (col >> 24) * 150 / 255; txt_pass(x + 1, y + 1, px, (a << 24), fl & 1, s); }
+    txt_pass(x, y, px, col, fl & 1, s);
+    sceGuDisable(GU_TEXTURE_2D);
+}
+static void txt(float x, float y, float sz, unsigned col, int align, const char *s) { T(x, y, sz * 14.f, col, align, 0, s); }
 static void txtf(float x, float y, float sz, unsigned col, int align, const char *fmt, ...) {
     char b[160]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); txt(x, y, sz, col, align, b);
 }
-#define AL INTRAFONT_ALIGN_LEFT
-#define AC INTRAFONT_ALIGN_CENTER
-#define AR INTRAFONT_ALIGN_RIGHT
+static void Tf(float x, float y, float px, unsigned col, int align, int fl, const char *fmt, ...) {
+    char b[160]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); T(x, y, px, col, align, fl, b);
+}
+static void T_fit(float x, float y, float px, unsigned col, int fl, float maxw, const char *s) {
+    char b[200]; strncpy(b, s, 199); b[199] = 0;
+    while (tw(b, px) > maxw && strlen(b) > 3) { int n = strlen(b) - 1; while (n > 0 && (b[n] & 0xC0) == 0x80) n--; b[n] = 0; }
+    if (strcmp(b, s) && strlen(b) > 3) { b[strlen(b) - 3] = 0; strcat(b, "..."); }
+    T(x, y, px, col, AL, fl, b);
+}
+#define RED RGB(230, 32, 50)
+#define A_(c, a) (((c) & 0x00FFFFFFu) | ((unsigned)(a) << 24))
+static void tri2d(float x, float y, float s, unsigned c) {
+    V *v = (V *)sceGuGetMemory(3 * sizeof(V));
+    v[0].c = v[1].c = v[2].c = c; v[0].x = x; v[0].y = y - s; v[1].x = x; v[1].y = y + s; v[2].x = x + s * 1.5f; v[2].y = y; v[0].z = v[1].z = v[2].z = 0;
+    sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 3, 0, v);
+}
+static void ring2d(float cx, float cy, float r, unsigned c) {
+    V *v = (V *)sceGuGetMemory(25 * sizeof(V));
+    for (int i = 0; i < 25; i++) { v[i].c = c; v[i].z = 0; v[i].x = cx + cosf(i * PI / 12) * r; v[i].y = cy + sinf(i * PI / 12) * r; }
+    sceGuDrawArray(GU_LINE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 25, 0, v);
+}
+/* botao no estilo do jogo: vermelho degrade quando selecionado */
+static void btn(float x, float y, float w, float h, int sel, int focus) {
+    if (sel) { grad(x, y, w, h, RGB(255, 70, 86), RGB(184, 16, 36)); frame(x, y, w, h, focus ? RGB(255, 190, 196) : RGB(255, 120, 130)); }
+    else { rect(x, y, w, h, RGB(31, 42, 61)); frame(x, y, w, h, focus ? RGB(200, 70, 84) : RGB(112, 28, 40)); }
+}
 static void mode2d(void) {
     sceGuDisable(GU_DEPTH_TEST); sceGuDisable(GU_FOG); sceGuDisable(GU_TEXTURE_2D);
     sceGuEnable(GU_BLEND); sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
@@ -434,6 +503,7 @@ static int raceState; /* 0 contagem, 1 correndo, 2 fim */
 static int resRank; static float resTime; static int resCoins, resNew;
 static float sceneT;
 
+static int diffSel = 1;
 static void race_init(void) {
     track_load(curTrack); theme = TRI[curTrack].theme;
     raceLen = TLEN * RACE_FRAC; pcar = sv.sel;
@@ -444,12 +514,14 @@ static void race_init(void) {
     raceT = 0; cdown = 3.9f; raceState = 0; paused = 0; rank_now = 6;
     int pick = 0;
     for (int i = 0; i < NR; i++) {
-        do { pick = (int)(hash(i * 977 + curTrack * 31 + sv.races * 13) % 8); } while (pick == pcar);
+        { unsigned h0 = hash(i * 977 + curTrack * 31 + sv.races * 13); int tries = 0, ok;
+          do { pick = (int)((h0 + tries++) % 8); ok = (pick != pcar); for (int j = 0; j < i; j++) if (rv[j].car == pick) ok = 0; } while (!ok && tries < 32);
+          if (!ok) pick = (pcar + 1 + i) % 8; }
         rv[i].car = pick; rv[i].fin = 0;
         int row = i / 2 + 1; rv[i].s = psS0 + (i % 2 ? -1 : 1) * 0 + 5.0f * (row) * ((i & 1) ? -1 : 1) + 8.0f;
         rv[i].s = psS0 + 6.0f + 7.0f * (i + 1) * 0.0f + (i - 2) * 7.0f;
         rv[i].lat = -3.65f * 2.5f + 3.65f * (i % 6) + 0.0f; rv[i].tlat = rv[i].lat; rv[i].v = 0;
-        rv[i].skill = .84f + .13f * frand(i * 71 + sv.races * 5 + curTrack); rv[i].wheel = 0;
+        rv[i].skill = (.89f + .15f * frand(i * 71 + sv.races * 5 + curTrack)) * ((const float[4]){ .88f, 1.f, 1.06f, 1.12f })[diffSel]; rv[i].wheel = 0;
     }
     rv[0].lat = rv[0].tlat = -3.65f * 2.5f; rv[1].lat = rv[1].tlat = -3.65f * 1.5f; rv[2].lat = rv[2].tlat = -3.65f * .5f;
     rv[3].lat = rv[3].tlat = 3.65f * 1.5f; rv[4].lat = rv[4].tlat = 3.65f * 2.5f;
@@ -464,7 +536,12 @@ static float curvature(float s) {
     return fabsf(c * h - d * g);
 }
 
+static void car_to_road(float keep) {
+    float tx, tz; track_at(psExact, 0, &px, &pz, &tx, &tz); pyaw = atan2f(tx, tz); pspd *= keep; pvlat = 0; plat = 0; steerS = 0;
+}
 static void race_update(float dt, SceCtrlData *pd, int *quit) {
+    if (!(isfinite(px) && isfinite(pz) && isfinite(pspd) && isfinite(pyaw) && isfinite(pvlat))) { px = pz = pyaw = pspd = pvlat = 0; car_to_road(0); }
+    if ((pd->Buttons & PSP_CTRL_TRIANGLE) && raceState == 1) car_to_road(.4f);
     float ax = (pd->Lx - 128) / 128.0f; if (fabsf(ax) < .12f) ax = 0;
     float st = ax;
     if (pd->Buttons & PSP_CTRL_LEFT) st = -1; if (pd->Buttons & PSP_CTRL_RIGHT) st = 1;
@@ -513,7 +590,7 @@ static void race_update(float dt, SceCtrlData *pd, int *quit) {
         px -= rx * sg * over; pz -= rz * sg * over; pvlat = -pvlat * .3f - sg * 1.5f * 0;
         pspd *= (1 - dt * 1.6f); camShake = fminf(1, camShake + .3f); spark = 1;
         float tx = TP[idx].tx, tz = TP[idx].tz, hd = atan2f(tx, tz), df = hd - pyaw;
-        while (df > PI) df -= 2 * PI; while (df < -PI) df += 2 * PI; pyaw += df * clampf(dt * 3, 0, 1);
+        df = atan2f(sinf(df), cosf(df)); pyaw += df * clampf(dt * 3, 0, 1);
     }
     camShake = fmaxf(0, camShake - dt * 2.2f);
     /* rivais */
@@ -897,8 +974,9 @@ static void showroom(int ci, float y0, float dist, unsigned floorAcc, float t, i
 }
 
 static void menu_bg(float t) {
-    /* usa o carro selecionado girando */
+    sceGuViewport(2048 + 96, 2048, SW, SH);
     showroom(sv.sel, 0, 8.5f, HEX(CARS[sv.sel].c2), t, 0);
+    sceGuViewport(2048, 2048, SW, SH);
     mode2d();
 }
 
@@ -915,29 +993,117 @@ static void bar(float x, float y, float w, float v, float v2, unsigned col) {
     if (v2 > v) rect(x + w * v, y, w * clampf(v2 - v, 0, 1), 5, RGB(61, 224, 124));
 }
 
-static void draw_title(float t) {
-    menu_bg(t);
-    grad(0, 0, SW, 100, RGBA(0, 0, 0, 200), RGBA(0, 0, 0, 0));
-    txt(SW / 2, 62, 2.7f, RGB(255, 255, 255), AC, "YA JR SPEED");
-    txt(SW / 2, 92, 1.9f, RGB(255, 38, 56), AC, "GAROTOS 2");
-    grad(0, SH - 90, SW, 90, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 220));
-    if (((int)(t * 2)) & 1) txt(SW / 2, SH - 40, 1.2f, RGB(255, 255, 255), AC, "PRESSIONE START");
-    txtf(SW / 2, SH - 14, .65f, RGB(150, 165, 190), AC, "PSP · build %.8s", BUILD_ID);
+
+static int setupRow = 0, setRow = 0;
+static const char *DIFFN[4] = { "Fácil", "Normal", "Difícil", "Insano" };
+static const char *MENUIT[5] = { "CAMPANHA", "GARAGEM", "LOJA", "MODO HISTÓRIA", "CONFIGURAÇÕES" };
+
+static void draw_splash(float t) {
+    sceGuClearColor(RGB(5, 6, 9)); sceGuClearDepth(0); sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
+    mode2d(); sceGuDisable(GU_BLEND);
+    grad(0, 0, SW, SH / 2, RGB(5, 6, 9), RGB(15, 17, 21)); grad(0, SH / 2, SW, SH / 2, RGB(15, 17, 21), RGB(4, 5, 8));
+    sceGuEnable(GU_BLEND); sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    float a = clampf(t / .7f, 0, 1) * clampf((3.3f - t) / .5f, 0, 1); int al = (int)(a * 255);
+    float w1 = tw("MAGO", 50), w2 = tw("COMPANY", 50), x0 = SW / 2 - (w1 + w2 + 8) / 2;
+    rect(SW / 2 - 36, 104, 56, 4, A_(RED, al)); rect(SW / 2 + 22, 104, 10, 4, A_(RGB(255, 255, 255), al));
+    T(x0, 150, 50, A_(RGB(255, 255, 255), al), AL, 1 | 2, "MAGO"); T(x0 + w1 + 8, 150, 50, A_(RGB(228, 32, 48), al), AL, 1 | 2, "COMPANY");
+    g_ls = 4; T(SW / 2 + 2, 172, 8, A_(RGB(150, 152, 160), al), AC, 2, "APRESENTA"); g_ls = 0;
 }
 
 static void draw_menu(float t) {
     menu_bg(t);
-    static const char *it[5] = { "INICIAR CORRIDA", "GARAGEM", "ESCOLHER PISTA", "ATUALIZAR JOGO", "SOBRE / OPÇÕES" };
-    gradh(0, 0, 250, SH, RGBA(0, 0, 0, 215), RGBA(0, 0, 0, 0));
-    txt(18, 40, 1.5f, RGB(255, 255, 255), AL, "YA JR SPEED");
-    txt(18, 62, 1.1f, RGB(255, 38, 56), AL, "GAROTOS 2");
-    button_list(5, it, menuSel, 18, 84, 200);
-    panel(SW - 188, 8, 180, 56);
-    txtf(SW - 18, 30, 1.0f, RGB(167, 247, 197), AR, "$ %d", sv.coins);
-    txt(SW - 18, 54, .75f, RGB(200, 210, 230), AR, CARS[sv.sel].name);
-    txtf(SW - 18, SH - 40, .8f, RGB(200, 210, 230), AR, "Pista: %s", TRI[curTrack].name);
-    txtf(SW - 18, SH - 22, .8f, RGB(200, 210, 230), AR, "Piloto: %s", PILOTS[sv.pilot].name);
-    if (msgT > 0) { panel(SW / 2 - 170, SH - 78, 340, 28); txt(SW / 2, SH - 58, .85f, RGB(255, 255, 255), AC, msg); }
+    gradh(0, 0, 330, SH, RGBA(3, 5, 10, 235), RGBA(3, 5, 10, 0));
+    grad(0, SH - 70, SW, 70, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 150));
+    /* barra superior */
+    rect(0, 0, SW, 22, RGBA(7, 10, 16, 240)); rect(0, 22, SW, 1, RGBA(70, 78, 96, 210));
+    ring2d(19, 11, 8, RGB(235, 238, 245)); T(19, 14, 7.5f, RGB(255, 255, 255), AC, 2, "YR");
+    const float cx[5] = { 33, 93, 205, 316, 427 };
+    const char *lab[5] = { "PILOTO", "ÚLTIMO EVENTO", "MELHOR RESULTADO", "CARREIRA", "CRÉDITOS" };
+    char v1[64], v2[48]; snprintf(v1, sizeof v1, "%s", TRI[curTrack].name);
+    if (sv.best[curTrack] > 0) { int m = (int)(sv.best[curTrack] / 60); snprintf(v2, sizeof v2, "%d:%05.2f", m, sv.best[curTrack] - m * 60); } else snprintf(v2, sizeof v2, "SEU RECORDE PESSOAL");
+    char v0[48]; snprintf(v0, sizeof v0, "%s", PILOTS[sv.pilot].name);
+    char v4[24]; snprintf(v4, sizeof v4, "$%d", sv.coins);
+    const char *val[5] = { v0, v1, v2, "UNDERGROUND EDITION", v4 };
+    for (int i = 0; i < 5; i++) {
+        if (i > 0 && i < 5) rect(cx[i] - 10 + (i == 1 ? 0 : 0), 3, 1, 17, RGBA(60, 68, 88, 180));
+        T(cx[i], 10, 6.5f, RED, AL, 2, lab[i]); T_fit(cx[i], 19, 7.5f, i == 4 ? RGB(255, 255, 255) : RGB(225, 230, 240), 2, 100, val[i]);
+    }
+    /* marca */
+    T(36, 80, 31, RGB(255, 255, 255), AL, 1, "YR"); float wy = tw("YR", 31);
+    T(36 + wy + 1, 80, 31, RED, AL, 1, "//");
+    float bx = 36 + wy + tw("//", 31) + 6;
+    float wa = tw("YA JR ", 17); T(bx, 69, 17, RGB(255, 255, 255), AL, 1, "YA JR "); T(bx + wa, 69, 17, RED, AL, 1, "SPEED 2");
+    g_ls = 1.6f; T(bx + 1, 79, 7, RGB(205, 210, 222), AL, 2, "GAROTOS · UNDERGROUND RACING"); g_ls = 0;
+    /* lista */
+    g_ls = 1.6f; T(44, 166, 7, RED, AL, 2, "DRIVE"); g_ls = 0; T(73, 166, 7, RGB(150, 156, 172), AL, 2, "CAMPANHA  /  CORRIDAS  /  DESAFIOS");
+    for (int i = 0; i < 5; i++) {
+        float y = 172 + i * 17.5f;
+        if (i == menuSel) { gradh(41, y, 196, 17, RGB(255, 60, 78), RGB(176, 14, 34)); rect(41, y, 2, 17, RGB(255, 150, 160)); tri2d(50, y + 8.5f, 3, RGB(255, 150, 160)); }
+        T(i == menuSel ? 61 : 50, y + 13.5f, 13.5f, RGB(255, 255, 255), AL, 1, MENUIT[i]);
+    }
+    /* legenda do veiculo */
+    rect(386, 214, 70, 40, RGBA(0, 0, 0, 120)); rect(458, 214, 2, 40, RED);
+    g_ls = 1.2f; T(452, 224, 6.5f, RGB(190, 195, 208), AR, 2, "VEÍCULO ATUAL"); g_ls = 0;
+    T(452, 238, 12, RGB(255, 255, 255), AR, 1, CARS[sv.sel].name);
+    g_ls = .6f; T(452, 249, 6.5f, RED, AR, 2, "PRONTO PARA CORRER"); g_ls = 0;
+    T(14, SH - 8, 7.5f, RGB(150, 156, 172), AL, 2, "CIMA/BAIXO escolher    X confirmar");
+    if (msgT > 0) { rect(110, 120, 260, 24, RGBA(13, 20, 34, 235)); rect(110, 120, 260, 2, RED); T(240, 136, 8.5f, RGB(255, 255, 255), AC, 2, msg); }
+}
+
+static void draw_setup(float t) {
+    menu_bg(t);
+    gradh(0, 0, 400, SH, RGBA(3, 5, 10, 160), RGBA(3, 5, 10, 0));
+    rect(8, 6, 348, 260, RGBA(13, 20, 34, 238)); rect(8, 6, 348, 2, RGB(230, 32, 50)); frame(8, 6, 348, 260, RGBA(52, 64, 88, 230));
+    g_ls = 1.2f; T(20, 23, 7, RED, AL, 2, "PREPARAÇÃO · RODOVIA LONGA · 6 CARROS"); g_ls = 0;
+    T(20, 46, 22, RGB(240, 244, 250), AL, 1, "PISTA E PILOTO");
+    /* 01 rodovia */
+    g_ls = 1.2f; T(20, 62, 7, setupRow == 0 ? RGB(255, 120, 130) : RED, AL, 2, "01 / ESCOLHA A RODOVIA"); g_ls = 0;
+    for (int i = 0; i < 7; i++) {
+        float x = 20 + (i % 3) * 110, y = 67 + (i / 3) * 24;
+        btn(x, y, 106, 22, i == trkSel, setupRow == 0 && i == trkSel);
+        Tf(x + 7, y + 9, 6.5f, i == trkSel ? RGB(255, 235, 238) : RGB(200, 208, 222), AL, 2, "RODOVIA 0%d", i + 1);
+        T_fit(x + 7, y + 18, 8.5f, RGB(255, 255, 255), 2, 94, TRI[i].name);
+    }
+    T_fit(20, 147 + 14, 7.5f, RGB(188, 196, 212), 2, 330, TRI[trkSel].desc);
+    /* 02 piloto */
+    g_ls = 1.2f; T(20, 177, 7, setupRow == 1 ? RGB(255, 120, 130) : RED, AL, 2, "02 / ESCOLHA O PILOTO"); g_ls = 0;
+    for (int i = 0; i < 3; i++) { float x = 20 + i * 110; btn(x, 182, 106, 18, i == sv.pilot, setupRow == 1 && i == sv.pilot); T(x + 8, 194, 9, RGB(255, 255, 255), AL, 2, PILOTS[i].name); }
+    T_fit(20, 212, 7.5f, RGB(188, 196, 212), 2, 330, PILOTS[sv.pilot].desc);
+    /* 03 dificuldade */
+    g_ls = 1.2f; T(20, 226, 7, setupRow == 2 ? RGB(255, 120, 130) : RED, AL, 2, "03 / DIFICULDADE"); g_ls = 0;
+    for (int i = 0; i < 4; i++) { float x = 20 + i * 83; btn(x, 231, 79, 17, i == diffSel, setupRow == 2 && i == diffSel); T(x + 8, 243, 9, RGB(255, 255, 255), AL, 2, DIFFN[i]); }
+    T(20, 260, 7.5f, RGB(150, 156, 172), AL, 2, "CIMA/BAIXO seção   ESQ/DIR escolher   X INICIAR CORRIDA   O voltar");
+    /* mini mapa da pista */
+    {
+        const float *p = TRACKDATA[trkSel].p; int n = TRACKDATA[trkSel].n;
+        float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
+        for (int i = 0; i < n; i += 4) { minx = fminf(minx, p[i * 2]); maxx = fmaxf(maxx, p[i * 2]); minz = fminf(minz, p[i * 2 + 1]); maxz = fmaxf(maxz, p[i * 2 + 1]); }
+        float sc = fminf(100 / (maxx - minx + 1), 70 / (maxz - minz + 1)), cx = (maxx + minx) / 2, cz = (maxz + minz) / 2, ox = 420, oy = 70;
+        rect(366, 20, 108, 100, RGBA(7, 10, 16, 200)); frame(366, 20, 108, 100, RGBA(70, 78, 96, 200));
+        int m = n / 4 + 1; V *v = (V *)sceGuGetMemory((m + 1) * sizeof(V));
+        for (int i = 0; i <= m; i++) { int k = (i * 4) % n; v[i].c = RGB(235, 240, 250); v[i].z = 0; v[i].x = ox + (p[k * 2] - cx) * sc; v[i].y = oy - (p[k * 2 + 1] - cz) * sc; }
+        sceGuDrawArray(GU_LINE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, m + 1, 0, v);
+        Tf(420, 113, 7, RGB(180, 188, 204), AC, 2, "%.1f km", TRACKDATA[trkSel].len * RACE_FRAC / 1000);
+    }
+}
+
+static void draw_settings(float t) {
+    menu_bg(t);
+    gradh(0, 0, 400, SH, RGBA(3, 5, 10, 160), RGBA(3, 5, 10, 0));
+    rect(8, 6, 348, 260, RGBA(13, 20, 34, 238)); rect(8, 6, 348, 2, RGB(230, 32, 50)); frame(8, 6, 348, 260, RGBA(52, 64, 88, 230));
+    g_ls = 1.2f; T(20, 23, 7, RED, AL, 2, "YA JR SPEED GAROTOS 2 · PSP"); g_ls = 0;
+    T(20, 46, 22, RGB(240, 244, 250), AL, 1, "CONFIGURAÇÕES");
+    const char *rows[3] = { "Atualização automática ao abrir", "Atualizar o jogo agora", "Câmera" };
+    const char *vals[3] = { sv.autoupd ? "LIGADA" : "DESLIGADA", "GitHub", sv.camfp ? "1ª PESSOA" : "3ª PESSOA" };
+    for (int i = 0; i < 3; i++) { float y = 58 + i * 26; btn(20, y, 326, 22, i == setRow, i == setRow); T(30, y + 15, 10, RGB(255, 255, 255), AL, 2, rows[i]); T(336, y + 15, 10, i == setRow ? RGB(255, 255, 255) : RGB(255, 120, 130), AR, 2, vals[i]); }
+    g_ls = 1.2f; T(20, 156, 7, RED, AL, 2, "CONTROLES"); g_ls = 0;
+    T(20, 171, 8.5f, RGB(210, 216, 228), AL, 2, "X acelera  ·  QUADRADO freia / ré  ·  O nitro");
+    T(20, 185, 8.5f, RGB(210, 216, 228), AL, 2, "Analógico ou direcional: virar");
+    T(20, 199, 8.5f, RGB(210, 216, 228), AL, 2, "SELECT: câmera  ·  START: pausa  ·  TRIÂNGULO: voltar à pista");
+    Tf(20, 222, 8, RGB(150, 156, 172), AL, 2, "Versão do jogo: %.10s", BUILD_ID);
+    T(20, 236, 8, RGB(150, 156, 172), AL, 2, "Ligue a chave WLAN e salve uma conexão no XMB (perfil 1 a 3).");
+    T(20, 260, 7.5f, RGB(150, 156, 172), AL, 2, "CIMA/BAIXO escolher   X alterar   O voltar");
+    if (msgT > 0) { rect(110, 120, 260, 24, RGBA(13, 20, 34, 240)); rect(110, 120, 260, 2, RED); T(240, 136, 8.5f, RGB(255, 255, 255), AC, 2, msg); }
 }
 
 static void draw_garage(float t) {
@@ -961,9 +1127,9 @@ static void draw_garage(float t) {
     txt(SW - 18, 61, .72f, RGB(230, 235, 245), AR, c->desc);
     if (garPage == 0) {
         gradh(SW / 2 - 110, SH - 78, 220, 28, own ? RGB(30, 130, 80) : (sv.coins >= c->price ? RGB(255, 38, 56) : RGB(70, 78, 92)), own ? RGB(20, 90, 60) : RGB(150, 16, 34));
-        if (own) txt(SW / 2, SH - 58, 1.0f, RGB(255, 255, 255), AC, garCarSel == sv.sel ? "✓ EQUIPADO" : "X  EQUIPAR");
+        if (own) txt(SW / 2, SH - 58, 1.0f, RGB(255, 255, 255), AC, garCarSel == sv.sel ? "EQUIPADO" : "X  EQUIPAR");
         else txtf(SW / 2, SH - 58, 1.0f, RGB(255, 255, 255), AC, "X  COMPRAR  $ %d", c->price);
-        txt(14, SH - 34, .72f, RGB(200, 210, 230), AL, "◄ ► carro   □ tinta   L/R piloto   △ upgrades   O voltar");
+        txt(14, SH - 34, .72f, RGB(200, 210, 230), AL, "ESQ/DIR carro  QUADRADO tinta  L/R piloto  TRIÂNGULO upgrades  O voltar");
         txtf(14, SH - 16, .72f, RGB(255, 200, 70), AL, "Piloto: %s — %s", PILOTS[sv.pilot].name, PILOTS[sv.pilot].desc);
         txt(SW - 14, 90, .7f, RGB(160, 175, 200), AR, sv.paint[garCarSel] >= 0 ? "TINTA PERSONALIZADA" : "COR DE FÁBRICA");
         { unsigned pc = sv.paint[garCarSel] >= 0 ? HEX(PAINTS[sv.paint[garCarSel]]) : HEX(CARS[garCarSel].c1); rect(SW - 40, 96, 26, 12, pc); frame(SW - 40, 96, 26, 12, RGB(255, 255, 255)); }
@@ -975,46 +1141,9 @@ static void draw_garage(float t) {
             txt(SW - 222, yy + 12, .74f, has ? RGB(120, 255, 170) : RGB(235, 240, 250), AL, PARTS[i].n);
             if (has) txt(SW - 18, yy + 12, .74f, RGB(120, 255, 170), AR, "INSTALADO"); else txtf(SW - 18, yy + 12, .74f, RGB(255, 205, 80), AR, "$ %d", PARTS[i].cost);
         }
-        txt(14, SH - 16, .72f, RGB(200, 210, 230), AL, "▲ ▼ peça   X comprar/instalar   △ carros   O voltar");
+        txt(14, SH - 16, .72f, RGB(200, 210, 230), AL, "CIMA/BAIXO peça  X instalar  TRIÂNGULO carros  O voltar");
     }
     if (msgT > 0) { panel(SW / 2 - 150, SH - 118, 300, 26); txt(SW / 2, SH - 100, .85f, RGB(255, 255, 255), AC, msg); }
-}
-
-static void draw_tracks(float t) {
-    menu_bg(t);
-    rect(0, 0, SW, SH, RGBA(0, 0, 0, 140));
-    const TrackInfo *ti = &TRI[trkSel];
-    panel(20, 30, SW - 40, SH - 70);
-    txt(34, 58, 1.4f, RGB(255, 255, 255), AL, ti->name);
-    txtf(SW - 34, 58, .9f, RGB(255, 200, 70), AR, "%d / 7", trkSel + 1);
-    /* minimapa grande */
-    {
-        const float *p = TRACKDATA[trkSel].p; int n = TRACKDATA[trkSel].n;
-        float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
-        for (int i = 0; i < n; i += 4) { minx = fminf(minx, p[i * 2]); maxx = fmaxf(maxx, p[i * 2]); minz = fminf(minz, p[i * 2 + 1]); maxz = fmaxf(maxz, p[i * 2 + 1]); }
-        float sc = fminf(170 / (maxx - minx + 1), 110 / (maxz - minz + 1)), cx = (maxx + minx) / 2, cz = (maxz + minz) / 2, ox = SW - 130, oy = 130;
-        int m = n / 4 + 1; V *v = (V *)sceGuGetMemory((m + 1) * sizeof(V));
-        for (int i = 0; i <= m; i++) { int k = (i * 4) % n; v[i].c = HEX(TH[ti->theme].acc) | 0xFF000000u; v[i].z = 0; v[i].x = ox + (p[k * 2] - cx) * sc; v[i].y = oy - (p[k * 2 + 1] - cz) * sc; }
-        sceGuDrawArray(GU_LINE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, m + 1, 0, v);
-    }
-    intraFontSetStyle(ft, .85f, RGB(205, 215, 232), RGBA(0, 0, 0, 190), 0.f, INTRAFONT_ALIGN_LEFT | INTRAFONT_STRING_UTF8);
-    intraFontPrintColumn(ft, 34, 86, 230, ti->desc);
-    txtf(34, 170, .85f, RGB(160, 175, 200), AL, "Extensão da corrida: %.1f km", TRACKDATA[trkSel].len * RACE_FRAC / 1000);
-    if (sv.best[trkSel] > 0) { int m = (int)(sv.best[trkSel] / 60); txtf(34, 192, .85f, RGB(167, 247, 197), AL, "Melhor tempo: %d:%05.2f", m, sv.best[trkSel] - m * 60); }
-    else txt(34, 192, .85f, RGB(160, 175, 200), AL, "Melhor tempo: --");
-    txt(SW / 2, SH - 50, .8f, RGB(255, 255, 255), AC, "◄ ► trocar pista    X correr    O voltar");
-}
-
-static void draw_about(float t) {
-    menu_bg(t); rect(0, 0, SW, SH, RGBA(0, 0, 0, 170)); panel(30, 24, SW - 60, SH - 56);
-    txt(SW / 2, 54, 1.4f, RGB(255, 255, 255), AC, "YA JR SPEED GAROTOS 2 — PSP");
-    txtf(SW / 2, 78, .8f, RGB(160, 175, 200), AC, "build %.12s", BUILD_ID);
-    txt(46, 108, .85f, RGB(220, 228, 240), AL, "X acelera · □ freia/ré · O nitro · analógico/direcional dirige");
-    txt(46, 128, .85f, RGB(220, 228, 240), AL, "SELECT troca câmera (1ª/3ª pessoa) · START pausa");
-    txt(46, 150, .85f, RGB(220, 228, 240), AL, "O jogo se atualiza sozinho pelo GitHub quando o WiFi está ligado.");
-    txtf(46, 180, .95f, sv.autoupd ? RGB(120, 255, 170) : RGB(255, 120, 120), AL, "△  Atualização automática ao abrir: %s", sv.autoupd ? "LIGADA" : "DESLIGADA");
-    txt(46, 204, .85f, RGB(200, 210, 230), AL, "Dica: ligue a chave WLAN e salve uma conexão no XMB (Perfil 1).");
-    txt(SW / 2, SH - 44, .8f, RGB(255, 255, 255), AC, "O voltar");
 }
 
 static void draw_update(void) {
@@ -1029,7 +1158,7 @@ static void draw_update(void) {
 }
 
 /* ============================ loop principal ============================ */
-static int running = 1;
+static int running = 1; static float splashT = 0;
 static int exit_cb(int a, int b, void *c) { (void)a; (void)b; (void)c; running = 0; sceKernelExitGame(); return 0; }
 static int cb_thread(SceSize s, void *p) { (void)s; (void)p; int id = sceKernelCreateCallback("exit", exit_cb, NULL); sceKernelRegisterExitCallback(id); sceKernelSleepThreadCB(); return 0; }
 
@@ -1080,9 +1209,7 @@ int main(int argc, char *argv[]) {
     strncpy(gdir, argc > 0 ? argv[0] : "ms0:/PSP/GAME/YAJR/EBOOT.PBP", sizeof gdir - 1);
     { char *sl = strrchr(gdir, '/'); if (sl) sl[1] = 0; else strcpy(gdir, "ms0:/PSP/GAME/YAJR/"); }
     sceCtrlSetSamplingCycle(0); sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-    gu_setup(); intraFontInit();
-    ft = intraFontLoad("flash0:/font/ltn8.pgf", INTRAFONT_CACHE_ALL | INTRAFONT_STRING_UTF8);
-    if (!ft) ft = intraFontLoad("flash0:/font/ltn0.pgf", INTRAFONT_CACHE_ALL);
+    gu_setup(); sceKernelDcacheWritebackAll();
     assets_init(); save_load(); track_load(0);
     if (strncmp(GH_REPO, "USUARIO", 7) == 0) sv.autoupd = 0; /* build local sem repositorio: sem auto-update */
     u64 last; sceRtcGetCurrentTick(&last); u32 res = sceRtcGetTickResolution();
@@ -1094,20 +1221,21 @@ int main(int argc, char *argv[]) {
         if (msgT > 0) msgT -= dt;
         switch (state) {
         case ST_TITLE:
-            if (pressed(PSP_CTRL_START) || pressed(PSP_CTRL_CROSS)) {
+            splashT += dt;
+            if (splashT > 3.4f || (splashT > .5f && (pressed(PSP_CTRL_START) || pressed(PSP_CTRL_CROSS)))) {
                 state = ST_MENU;
                 if (bootCheck) { bootCheck = 0; do_update(0); oldpad = pad; }
             }
-            sceGuStart(GU_DIRECT, dlist); draw_title(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
+            sceGuStart(GU_DIRECT, dlist); draw_splash(splashT); sceGuFinish(); sceGuSync(0, 0); present(); break;
         case ST_MENU:
             if (pressed(PSP_CTRL_UP)) menuSel = (menuSel + 4) % 5;
             if (pressed(PSP_CTRL_DOWN)) menuSel = (menuSel + 1) % 5;
             if (pressed(PSP_CTRL_CROSS)) {
-                if (menuSel == 0) { race_init(); state = ST_RACE; camfp = sv.camfp; }
+                if (menuSel == 0) { state = ST_TRACKS; trkSel = curTrack; setupRow = 0; }
                 else if (menuSel == 1) { state = ST_GARAGE; garCarSel = sv.sel; garPage = 0; }
-                else if (menuSel == 2) { state = ST_TRACKS; trkSel = curTrack; }
-                else if (menuSel == 3) { do_update(1); oldpad = pad; }
-                else state = ST_ABOUT;
+                else if (menuSel == 2) { snprintf(msg, sizeof msg, "Em breve: use suas moedas na garagem"); msgT = 2.5f; }
+                else if (menuSel == 3) { snprintf(msg, sizeof msg, "Modo história: apenas na versão PC por enquanto"); msgT = 3; }
+                else { state = ST_ABOUT; setRow = 0; }
             }
             sceGuStart(GU_DIRECT, dlist); draw_menu(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
         case ST_GARAGE: {
@@ -1139,15 +1267,26 @@ int main(int argc, char *argv[]) {
             if (pressed(PSP_CTRL_CIRCLE)) { if (garPage) garPage = 0; else { state = ST_MENU; save_write(); } }
             sceGuStart(GU_DIRECT, dlist); draw_garage(t); sceGuFinish(); sceGuSync(0, 0); present(); } break;
         case ST_TRACKS:
-            if (pressed(PSP_CTRL_LEFT)) trkSel = (trkSel + 6) % 7;
-            if (pressed(PSP_CTRL_RIGHT)) trkSel = (trkSel + 1) % 7;
-            if (pressed(PSP_CTRL_CIRCLE)) state = ST_MENU;
-            if (pressed(PSP_CTRL_CROSS)) { curTrack = trkSel; race_init(); state = ST_RACE; camfp = sv.camfp; }
-            sceGuStart(GU_DIRECT, dlist); draw_tracks(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
-        case ST_ABOUT:
+            if (pressed(PSP_CTRL_UP)) setupRow = (setupRow + 2) % 3;
+            if (pressed(PSP_CTRL_DOWN)) setupRow = (setupRow + 1) % 3;
+            if (pressed(PSP_CTRL_LEFT) || pressed(PSP_CTRL_RIGHT)) {
+                int d = pressed(PSP_CTRL_RIGHT) ? 1 : -1;
+                if (setupRow == 0) trkSel = (trkSel + 7 + d) % 7; else if (setupRow == 1) sv.pilot = (sv.pilot + 3 + d) % 3; else diffSel = (diffSel + 4 + d) % 4;
+            }
+            if (pressed(PSP_CTRL_LTRIGGER)) trkSel = (trkSel + 4) % 7;
+            if (pressed(PSP_CTRL_RTRIGGER)) trkSel = (trkSel + 3) % 7;
             if (pressed(PSP_CTRL_CIRCLE)) { state = ST_MENU; save_write(); }
-            if (pressed(PSP_CTRL_TRIANGLE)) sv.autoupd = !sv.autoupd;
-            sceGuStart(GU_DIRECT, dlist); draw_about(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
+            if (pressed(PSP_CTRL_CROSS)) { curTrack = trkSel; save_write(); race_init(); state = ST_RACE; camfp = sv.camfp; }
+            sceGuStart(GU_DIRECT, dlist); draw_setup(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
+        case ST_ABOUT:
+            if (pressed(PSP_CTRL_UP)) setRow = (setRow + 2) % 3;
+            if (pressed(PSP_CTRL_DOWN)) setRow = (setRow + 1) % 3;
+            if (pressed(PSP_CTRL_CIRCLE)) { state = ST_MENU; save_write(); }
+            if (pressed(PSP_CTRL_CROSS) || pressed(PSP_CTRL_LEFT) || pressed(PSP_CTRL_RIGHT)) {
+                if (setRow == 0) sv.autoupd = !sv.autoupd; else if (setRow == 2) sv.camfp = !sv.camfp;
+                else if (pressed(PSP_CTRL_CROSS)) { do_update(1); oldpad = pad; }
+            }
+            sceGuStart(GU_DIRECT, dlist); draw_settings(t); sceGuFinish(); sceGuSync(0, 0); present(); break;
         case ST_RACE: {
             int quit = 0;
             if (pressed(PSP_CTRL_START)) paused = !paused;
@@ -1159,6 +1298,6 @@ int main(int argc, char *argv[]) {
         default: break;
         }
     }
-    net_shutdown(); intraFontUnload(ft); sceGuTerm(); sceKernelExitGame();
+    net_shutdown(); sceGuTerm(); sceKernelExitGame();
     return 0;
 }
